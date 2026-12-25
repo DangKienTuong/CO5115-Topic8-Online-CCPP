@@ -1,0 +1,114 @@
+{
+  "2": {
+    "epsilon_star_mean": {
+      "coverage_pct": 100.0,
+      "path_length": 708.8571052944191,
+      "overlap_pct": 15.174480845122288,
+      "num_turns": 168.76,
+      "time_per_step_ms": 0.05193812034789568,
+      "steps": 698.8,
+      "mst_lower_bound": 603.2,
+      "path_to_mst_ratio": 1.1843692136859143,
+      "plan_count": 603.2,
+      "search_nodes_expanded": 3205.88
+    },
+    "ablation_mean": {
+      "coverage_pct": 100.0,
+      "path_length": 673.7109494681524,
+      "overlap_pct": 10.8633187728715,
+      "num_turns": 229.72,
+      "time_per_step_ms": 0.053448360358860206,
+      "steps": 667.68,
+      "plan_count": 603.2,
+      "search_nodes_expanded": 3301.76
+    },
+    "wilcoxon_approx": {
+      "epsilon_vs_BA*_path_length": {
+        "n": 25,
+        "w_plus": 69.0,
+        "w_minus": 256.0,
+        "z": 2.5023427936662825,
+        "p_value": 0.012337440392892193
+      },
+      "epsilon_vs_BA*_overlap_pct": {
+        "n": 25,
+        "w_plus": 97.0,
+        "w_minus": 228.0,
+        "z": 1.7489492643904125,
+        "p_value": 0.08029978979344916
+      },
+      "epsilon_vs_C*_path_length": {
+        "n": 25,
+        "w_plus": 309.0,
+        "w_minus": 16.0,
+        "z": 3.928409116938465,
+        "p_value": 8.550965377728437e-05
+      },
+      "epsilon_vs_C*_overlap_pct": {
+        "n": 25,
+        "w_plus": 311.0,
+        "w_minus": 14.0,
+        "z": 3.98222294045817,
+        "p_value": 6.827369146386894e-05
+      }
+    },
+    "loglog_slope_search_expansions_vs_free_cells": 0.993405003481937,
+    "n_maps": 25
+  },
+  "5": {
+    "epsilon_star_mean": {
+      "coverage_pct": 100.0,
+      "path_length": 708.8571052944191,
+      "overlap_pct": 15.174480845122288,
+      "num_turns": 168.76,
+      "time_per_step_ms": 0.2375230821685615,
+      "steps": 698.8,
+      "mst_lower_bound": 603.2,
+      "path_to_mst_ratio": 1.1843692136859143,
+      "plan_count": 603.2,
+      "search_nodes_expanded": 3205.88
+    },
+    "ablation_mean": {
+      "coverage_pct": 100.0,
+      "path_length": 673.7109494681524,
+      "overlap_pct": 10.8633187728715,
+      "num_turns": 229.72,
+      "time_per_step_ms": 0.24072930659740216,
+      "steps": 667.68,
+      "plan_count": 603.2,
+      "search_nodes_expanded": 3301.76
+    },
+    "wilcoxon_approx": {
+      "epsilon_vs_BA*_path_length": {
+        "n": 25,
+        "w_plus": 69.0,
+        "w_minus": 256.0,
+        "z": 2.5023427936662825,
+        "p_value": 0.012337440392892193
+      },
+      "epsilon_vs_BA*_overlap_pct": {
+        "n": 25,
+        "w_plus": 97.0,
+        "w_minus": 228.0,
+        "z": 1.7489492643904125,
+        "p_value": 0.08029978979344916
+      },
+      "epsilon_vs_C*_path_length": {
+        "n": 25,
+        "w_plus": 325.0,
+        "w_minus": 0,
+        "z": 4.358919705096105,
+        "p_value": 1.3070605478013074e-05
+      },
+      "epsilon_vs_C*_overlap_pct": {
+        "n": 25,
+        "w_plus": 325.0,
+        "w_minus": 0,
+        "z": 4.358919705096105,
+        "p_value": 1.3070605478013074e-05
+      }
+    },
+    "loglog_slope_search_expansions_vs_free_cells": 0.993405003481937,
+    "n_maps": 25
+  }
+}

@@ -1,0 +1,9 @@
+# Core scientific stack used by BA*, BCD-BFS, C*, simplified epsilon*, and analysis scripts
+numpy==2.5.4
+matplotlib==3.11.2
+pandas==3.1.0
+networkx==3.7
+pillow==13.0.0
+
+# Optional dependency required only for RL checkpoint inference and PPO training
+# torch>=2.1

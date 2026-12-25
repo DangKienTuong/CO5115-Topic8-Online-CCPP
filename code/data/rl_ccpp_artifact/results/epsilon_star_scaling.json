@@ -1,0 +1,330 @@
+{
+  "map_count": 25,
+  "repeats_per_radius": 3,
+  "radii": {
+    "2": {
+      "loglog_slope_runtime_sec_vs_free_cells": 0.9647310448279104,
+      "loglog_slope_search_expansions_vs_free_cells": 0.9934050034819376,
+      "median_total_runtime_sec_25_maps": 0.9625521220023074,
+      "median_runtime_sec_per_map": 0.03802864000135742,
+      "median_runtime_sec_range": [
+        0.01615752399993653,
+        0.06977744700088806
+      ],
+      "per_map_medians": [
+        {
+          "name": "rand_01",
+          "free_cells": 265,
+          "runtime_sec": 0.01615752399993653,
+          "search_nodes_expanded": 1316
+        },
+        {
+          "name": "rand_02",
+          "free_cells": 449,
+          "runtime_sec": 0.02677221600060875,
+          "search_nodes_expanded": 2226
+        },
+        {
+          "name": "rand_03",
+          "free_cells": 685,
+          "runtime_sec": 0.039733432000502944,
+          "search_nodes_expanded": 3488
+        },
+        {
+          "name": "rand_04",
+          "free_cells": 970,
+          "runtime_sec": 0.058376868999403086,
+          "search_nodes_expanded": 5021
+        },
+        {
+          "name": "rand_05",
+          "free_cells": 504,
+          "runtime_sec": 0.03307974999916041,
+          "search_nodes_expanded": 3287
+        },
+        {
+          "name": "rand_06",
+          "free_cells": 310,
+          "runtime_sec": 0.01831692599989765,
+          "search_nodes_expanded": 1458
+        },
+        {
+          "name": "rand_07",
+          "free_cells": 523,
+          "runtime_sec": 0.03145480799867073,
+          "search_nodes_expanded": 2859
+        },
+        {
+          "name": "rand_08",
+          "free_cells": 855,
+          "runtime_sec": 0.050269559000298614,
+          "search_nodes_expanded": 4509
+        },
+        {
+          "name": "rand_09",
+          "free_cells": 462,
+          "runtime_sec": 0.03156142400075623,
+          "search_nodes_expanded": 2608
+        },
+        {
+          "name": "rand_10",
+          "free_cells": 723,
+          "runtime_sec": 0.04543660200033628,
+          "search_nodes_expanded": 3500
+        },
+        {
+          "name": "rand_11",
+          "free_cells": 435,
+          "runtime_sec": 0.03226824600096734,
+          "search_nodes_expanded": 2707
+        },
+        {
+          "name": "rand_12",
+          "free_cells": 669,
+          "runtime_sec": 0.048648296999090235,
+          "search_nodes_expanded": 4304
+        },
+        {
+          "name": "rand_13",
+          "free_cells": 347,
+          "runtime_sec": 0.020855703000052017,
+          "search_nodes_expanded": 1721
+        },
+        {
+          "name": "rand_14",
+          "free_cells": 590,
+          "runtime_sec": 0.040294788999744924,
+          "search_nodes_expanded": 3109
+        },
+        {
+          "name": "rand_15",
+          "free_cells": 945,
+          "runtime_sec": 0.06058761400163348,
+          "search_nodes_expanded": 4930
+        },
+        {
+          "name": "rand_16",
+          "free_cells": 555,
+          "runtime_sec": 0.03802864000135742,
+          "search_nodes_expanded": 3017
+        },
+        {
+          "name": "rand_17",
+          "free_cells": 294,
+          "runtime_sec": 0.021942351000689087,
+          "search_nodes_expanded": 1634
+        },
+        {
+          "name": "rand_18",
+          "free_cells": 525,
+          "runtime_sec": 0.037746397998489556,
+          "search_nodes_expanded": 2972
+        },
+        {
+          "name": "rand_19",
+          "free_cells": 785,
+          "runtime_sec": 0.05234703600035573,
+          "search_nodes_expanded": 4064
+        },
+        {
+          "name": "rand_20",
+          "free_cells": 1093,
+          "runtime_sec": 0.06977744700088806,
+          "search_nodes_expanded": 5661
+        },
+        {
+          "name": "indoor_apartment",
+          "free_cells": 612,
+          "runtime_sec": 0.041760960999454255,
+          "search_nodes_expanded": 3701
+        },
+        {
+          "name": "indoor_office",
+          "free_cells": 709,
+          "runtime_sec": 0.0435268500004895,
+          "search_nodes_expanded": 3621
+        },
+        {
+          "name": "indoor_warehouse",
+          "free_cells": 628,
+          "runtime_sec": 0.035155998999471194,
+          "search_nodes_expanded": 2772
+        },
+        {
+          "name": "indoor_corridors",
+          "free_cells": 688,
+          "runtime_sec": 0.03904839499955415,
+          "search_nodes_expanded": 3252
+        },
+        {
+          "name": "indoor_lab",
+          "free_cells": 484,
+          "runtime_sec": 0.02940428600049927,
+          "search_nodes_expanded": 2410
+        }
+      ]
+    },
+    "5": {
+      "loglog_slope_runtime_sec_vs_free_cells": 1.0283088461045995,
+      "loglog_slope_search_expansions_vs_free_cells": 0.9934050034819376,
+      "median_total_runtime_sec_25_maps": 4.154263677999552,
+      "median_runtime_sec_per_map": 0.15467300499949488,
+      "median_runtime_sec_range": [
+        0.07100596499913081,
+        0.31608482800038473
+      ],
+      "per_map_medians": [
+        {
+          "name": "rand_01",
+          "free_cells": 265,
+          "runtime_sec": 0.07100596499913081,
+          "search_nodes_expanded": 1316
+        },
+        {
+          "name": "rand_02",
+          "free_cells": 449,
+          "runtime_sec": 0.11838639000052353,
+          "search_nodes_expanded": 2226
+        },
+        {
+          "name": "rand_03",
+          "free_cells": 685,
+          "runtime_sec": 0.18632182299916167,
+          "search_nodes_expanded": 3488
+        },
+        {
+          "name": "rand_04",
+          "free_cells": 970,
+          "runtime_sec": 0.26875063000079535,
+          "search_nodes_expanded": 5021
+        },
+        {
+          "name": "rand_05",
+          "free_cells": 504,
+          "runtime_sec": 0.1505913889996009,
+          "search_nodes_expanded": 3287
+        },
+        {
+          "name": "rand_06",
+          "free_cells": 310,
+          "runtime_sec": 0.07845261900001788,
+          "search_nodes_expanded": 1458
+        },
+        {
+          "name": "rand_07",
+          "free_cells": 523,
+          "runtime_sec": 0.14326656400044158,
+          "search_nodes_expanded": 2859
+        },
+        {
+          "name": "rand_08",
+          "free_cells": 855,
+          "runtime_sec": 0.23150302299836767,
+          "search_nodes_expanded": 4509
+        },
+        {
+          "name": "rand_09",
+          "free_cells": 462,
+          "runtime_sec": 0.12871461800023098,
+          "search_nodes_expanded": 2608
+        },
+        {
+          "name": "rand_10",
+          "free_cells": 723,
+          "runtime_sec": 0.1949886170004902,
+          "search_nodes_expanded": 3500
+        },
+        {
+          "name": "rand_11",
+          "free_cells": 435,
+          "runtime_sec": 0.12164649399892369,
+          "search_nodes_expanded": 2707
+        },
+        {
+          "name": "rand_12",
+          "free_cells": 669,
+          "runtime_sec": 0.18878100200163317,
+          "search_nodes_expanded": 4304
+        },
+        {
+          "name": "rand_13",
+          "free_cells": 347,
+          "runtime_sec": 0.08856017800098925,
+          "search_nodes_expanded": 1721
+        },
+        {
+          "name": "rand_14",
+          "free_cells": 590,
+          "runtime_sec": 0.1585515229999146,
+          "search_nodes_expanded": 3109
+        },
+        {
+          "name": "rand_15",
+          "free_cells": 945,
+          "runtime_sec": 0.25405735399908735,
+          "search_nodes_expanded": 4930
+        },
+        {
+          "name": "rand_16",
+          "free_cells": 555,
+          "runtime_sec": 0.15209969200077467,
+          "search_nodes_expanded": 3017
+        },
+        {
+          "name": "rand_17",
+          "free_cells": 294,
+          "runtime_sec": 0.08592593700086582,
+          "search_nodes_expanded": 1634
+        },
+        {
+          "name": "rand_18",
+          "free_cells": 525,
+          "runtime_sec": 0.14296139100042637,
+          "search_nodes_expanded": 2972
+        },
+        {
+          "name": "rand_19",
+          "free_cells": 785,
+          "runtime_sec": 0.20880886899976758,
+          "search_nodes_expanded": 4064
+        },
+        {
+          "name": "rand_20",
+          "free_cells": 1093,
+          "runtime_sec": 0.31608482800038473,
+          "search_nodes_expanded": 5661
+        },
+        {
+          "name": "indoor_apartment",
+          "free_cells": 612,
+          "runtime_sec": 0.16998244099886506,
+          "search_nodes_expanded": 3701
+        },
+        {
+          "name": "indoor_office",
+          "free_cells": 709,
+          "runtime_sec": 0.1857249779986887,
+          "search_nodes_expanded": 3621
+        },
+        {
+          "name": "indoor_warehouse",
+          "free_cells": 628,
+          "runtime_sec": 0.15467300499949488,
+          "search_nodes_expanded": 2772
+        },
+        {
+          "name": "indoor_corridors",
+          "free_cells": 688,
+          "runtime_sec": 0.23061177100134955,
+          "search_nodes_expanded": 3252
+        },
+        {
+          "name": "indoor_lab",
+          "free_cells": 484,
+          "runtime_sec": 0.12381257699962589,
+          "search_nodes_expanded": 2410
+        }
+      ]
+    }
+  }
+}

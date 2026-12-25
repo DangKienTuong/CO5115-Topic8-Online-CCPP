@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+report/*.aux
+report/*.log
+report/*.out
+report/_video_build/

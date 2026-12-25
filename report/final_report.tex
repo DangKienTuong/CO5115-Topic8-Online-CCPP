@@ -1,0 +1,517 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=0.88in]{geometry}
+\usepackage{fontspec}
+\setmainfont{Times New Roman}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{float}
+\usepackage{array}
+\usepackage[hidelinks]{hyperref}
+
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+
+\graphicspath{{figures/}}
+
+\title{Online Complete Coverage Path Planning in Unknown Environments: A Comparative Study of BA*, Simplified $\varepsilon^*$, C*, and Grid Reinforcement Learning}
+\author{
+Đặng Minh Quân (2670358) \and Đặng Kiến Tường (2670391) \and Nguyễn Minh Bảo Ân (2670248) \\[0.4em]
+\small Advanced Algorithms (CO5115), MSc in Computer Science \\
+\small Topic 8: Online Complete Coverage Path Planning in Unknown Environments
+}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\vspace{-1.4em}
+
+\begin{abstract}
+Online complete coverage path planning (CCPP) directs a mobile robot to visit every reachable obstacle-free cell of an initially unknown workspace using only local range sensing. This report consolidates the theoretical analysis, implementation, and experimental evaluation of four distinct online coverage paradigms on a single shared benchmark protocol: Boustrophedon A* (BA*, with an online BCD-BFS comparison baseline), a simplified grid adaptation of $\varepsilon^*$, C* using Rapidly Covering Graphs (RCG), and an end-to-end Grid Reinforcement Learning (RL) agent built with a multi-scale scale-grouped convolutional neural network (SGCNN) and masked Proximal Policy Optimization (PPO). All methods are evaluated on 25 connected grid maps (20 seeded random environments, seeds 42--61, and 5 indoor floor plans) at sensor radii $r=2$ and $r=5$ under identical no-corner-cut 8-connected dynamics, traversal-coverage accounting, and line-of-sight occlusion. The three classical planners achieve 100.00\% coverage on all 25 maps at both radii. C* yields the shortest paths and lowest overlap (676.67 mean length and 9.73\% overlap at $r=2$; 658.74 and 7.73\% at $r=5$), with paired Holm-adjusted Wilcoxon tests confirming significant reductions over both BA* and simplified $\varepsilon^*$ ($p \le 0.0011$). Simplified $\varepsilon^*$ attains the lowest turn score (168.76) and lowest step time in the unified local CPU profiling pass (0.0542~ms/step at $r=2$, 0.2419~ms/step at $r=5$). BA* reaches 725.12 mean length, 16.40\% overlap, and 192.4 turns, outperforming BCD-BFS by 39.1\% in path length while requiring 3.4 times more runtime in the same execution session. On 8 small exact-optimality instances ($|F| \in [16,18]$) solved by open-path Held--Karp dynamic programming, C* achieves exact optimality on 5 of 8 maps at both radii (mean gaps +3.84\% at $r=2$ and +3.35\% at $r=5$), compared with +11.17\% for BA* and +11.50\% for simplified $\varepsilon^*$. By contrast, deterministic pure RL reaches the 100{,}000-step cap on every map with 0/25 completions (mean coverage 72.59\% at $r=2$ and 65.65\% at $r=5$); 30-rollout stochastic inference raises coverage to 87.02\% and 86.73\% with 0/750 and 2/750 completions at a 5{,}000-step cap. Only an explicitly separate hybrid using A* escape on every non-progress step completes all 25 maps, at higher path length and overlap than every classical baseline. All timing provenance differences across machines and execution sessions are documented alongside complexity, planarity, and adversarial failure analyses.
+\end{abstract}
+
+\section{Introduction}
+
+Complete coverage path planning (CCPP) constructs a collision-free trajectory that drives a robot or its coverage footprint across every reachable obstacle-free point in a workspace~\cite{galceran2013survey,shen2026cstar}. Applications span autonomous floor cleaning, warehouse inspection, agricultural fieldwork, surface spraying, underwater survey, and hazardous area remediation. When an accurate map is unavailable prior to deployment, planning must proceed online: the robot senses its surroundings incrementally, updates an internal belief representation, and chooses future actions strictly from accumulated observations.
+
+Classical and learning-based online CCPP strategies address this partial-observability problem through distinct mechanisms. Spanning-tree methods such as Online STC~\cite{gabriely2003competitive} decompose space into coarse cells and follow a dynamically built spanning tree. Spiral and backtracking strategies such as BSA~\cite{gonzalez2005bsa} and Brick-and-Mortar~\cite{ferranti2007bm} rely on local marking rules to sweep and escape dead ends. Boustrophedon A* (BA*)~\cite{viet2013bastar} pairs vertical back-and-forth sweeping with A* shortest-path backtracking to saved frontier cells. Song and Gupta's $\varepsilon^*$~\cite{song2018epsstar} uses an Exploratory Turing Machine over Multiscale Adaptive Potential Surfaces (MAPS); in this project, following the Topic~8 specification, we implement a simplified grid adaptation that combines breadth-first search (BFS) to the nearest known unvisited cell with an alternating horizontal sweep tie-break. More recently, C*~\cite{shen2026cstar} incrementally constructs a sparse Rapidly Covering Graph (RCG) along discovered boundaries, navigates in back-and-forth laps with retreat-node escape, and applies local traveling salesman problem (TSP) tours to eliminate enclosed coverage holes proactively. End-to-end reinforcement learning~\cite{jonnarth2024rl} takes a fundamentally different route, mapping multi-scale egocentric coverage, obstacle, and frontier tensors directly to motion commands via a neural network trained with a total-variation reward.
+
+\begin{table}[H]
+\centering
+\caption{Conceptual taxonomy of online CCPP approaches relevant to Topic 8, positioning the four evaluated methods and the BCD-BFS comparison baseline alongside representative literature.}
+\label{tab:taxonomy}
+\scriptsize
+\setlength{\tabcolsep}{3.1pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.85cm}>{\raggedright\arraybackslash}p{2.05cm}>{\raggedright\arraybackslash}p{1.7cm}>{\raggedright\arraybackslash}p{1.55cm}>{\raggedright\arraybackslash}p{1.6cm}>{\raggedright\arraybackslash}p{1.95cm}>{\raggedright\arraybackslash}p{1.55cm}}
+\toprule
+Method & Representation & Motion pattern & Planning scope & Hole prevention & Dead-end escape & Guarantee class \\
+\midrule
+BA*~\cite{viet2013bastar} & Occupancy belief grid & Vertical boustrophedon & Local + A* backtrack & None & A* to min-cost backtrack cell & Complete (grid) \\
+BCD-BFS & Dynamic boustrophedon cells & Column cell sweep & Cell-level + BFS & None & BFS to uncovered cell target & Complete (grid) \\
+Simp. $\varepsilon^*$ (grid) & Occupancy belief grid & Serpentine BFS tie-break & Nearest known free cell & None & BFS to nearest unvisited cell & Complete (grid) \\
+Original $\varepsilon^*$~\cite{song2018epsstar} & Multiscale MAPS + ETM & Back-and-forth & Hierarchical potential & None & MAPS potential search & Resolution complete \\
+C*~\cite{shen2026cstar} & Rapidly Covering Graph & Back-and-forth + local TSP & Non-myopic sparse graph & Proactive NN + 2-opt TSP & A* to nearest retreat node & Complete (grid / res.) \\
+Grid RL (adapted) & Multi-scale belief tensor & Learned 8-dir. policy & Egocentric 4-scale patch & Implicit (TV reward) & None (policy only) & No formal guarantee \\
+FS-STC~\cite{gabriely2003competitive} & Coarse 2x2 grid tree & Spiral around tree & Tree-local & None & Spanning-tree parent edge & 2-competitive (STC) \\
+BSA~\cite{gonzalez2005bsa} & Occupancy grid & Spiral sweep & Local + backtrack & None & Nearest backtrack cell & Complete (grid) \\
+BM~\cite{ferranti2007bm} & Marked grid cells & Irregular loop closing & Local cell marking & Loop sealing & Traverse explored cells & Complete (grid) \\
+PPCPP~\cite{hassan2020ppcpp} & Circular disks & Adaptive spiral & Local & None & Nearest uncovered point & Complete (disc model) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Table~\ref{tab:taxonomy} summarizes how these approaches differ in spatial representation, dead-end recovery, hole prevention, and theoretical guarantees. Although each member of our team initially developed and analyzed one algorithmic component independently, comparing isolated reports can obscure differences in hardware, sensing parameters, and metric definitions. This unified report integrates all four planners under a single codebase, verifies exact route-metric parity across 150 re-executed deterministic runs against canonical frozen artifacts, computes a unified three-way exact optimality gap on 8 small grids using open-path Held--Karp dynamic programming, and provides a statistically grounded four-way comparison with explicit disclosure of implementation fidelity and timing provenance.
+
+\section{Problem Formulation and Computational Complexity}
+
+\subsection{Discrete Grid Online CCPP Formulation}
+
+All four planners operate on a shared finite binary occupancy grid environment. Let the static workspace be an $H \times W$ grid represented as a movement graph $G = (F, E_G)$, where $F$ is the set of obstacle-free cells (preprocessed via breadth-first component extraction to retain the largest single 4-connected component) and $E_G$ contains legal transitions between adjacent free cells. Starting from $p_0 \in F$ (the first free cell in row-major order), a robot moves in discrete steps across either 4-connected cardinal directions (cost $1$) or 8-connected cardinal and diagonal directions (diagonal cost $\sqrt{2}$). A diagonal move from $(x, y)$ to $(x + dx, y + dy)$ is permitted only when the destination cell and both flanking orthogonal cells $(x + dx, y)$ and $(x, y + dy)$ are free, prohibiting corner cutting through diagonal obstacle pairs.
+
+At each step, the environment exposes only a local range observation within Euclidean distance $r + 0.5$ around the current position, filtered by Bresenham line-of-sight occlusion so cells behind obstacles remain hidden. Out-of-bounds coordinates are sensed as obstacles. Online admissibility is enforced structurally: each robot may call only \texttt{sense(radius, line\_of\_sight=True)} and \texttt{move(direction)}, maintaining its own belief map, covered set, and trail without reading ground-truth dimensions, obstacle arrays, or global coverage counters.
+
+Formally, the online problem is specified as follows:
+\begin{itemize}
+\item Input: an initially unknown finite connected grid graph $G = (F, E_G)$, start cell $p_0 \in F$, sensor radius $r \in \mathbb{N}^+$ with line-of-sight occlusion, movement connectivity (4- or 8-connected without corner cutting), and step budget $S_{\max}$.
+\item Output: a collision-free trajectory $\tau = (p_0, p_1, \ldots, p_S)$ with $p_t \in F$ and $(p_{t-1}, p_t) \in E_G$ for all $t$, together with a completion certificate flag.
+\item Objective: satisfy traversal coverage $\{p_0, \ldots, p_S\} = F$ while minimizing total path length $L(\tau)$, overlap ratio, turn score, and computation time per step.
+\item Constraints: every move must be legal and collision-free; each action at time $t$ depends solely on the observation and action history up to time $t$. Sensing alone never marks a cell as covered; only entering a cell via a successful move adds it to the covered set.
+\end{itemize}
+
+For the RL formulation, this online task is cast as a finite-horizon partially observable Markov decision process (POMDP) where the hidden state contains the robot position, ground-truth occupancy grid, and visited set. A policy $\pi_\theta(a_t \mid M_t, \ell_t, m_t)$ maps a summarized history (multi-scale egocentric belief tensor $M_t$, local affordance vector $\ell_t$, and valid-action mask $m_t$) to a distribution over the 8 compass actions, maximizing expected discounted shaped return $J(\theta) = \mathbb{E}_{\pi_\theta}[\sum_{t=0}^{T-1} \gamma^t R_t]$ with $\gamma = 0.99$.
+
+\subsection{Standard Evaluation Metrics}
+
+Every trajectory $\tau = (p_0, \ldots, p_S)$ is scored identically by the shared \texttt{compute\_metrics} routine using five standard single-robot CCPP metrics:
+\begin{enumerate}
+\item Coverage percentage: $100 \cdot |\{p_0, \ldots, p_S\}| / |F|$.
+\item Path length: $L(\tau) = \sum_{t=1}^S \|p_t - p_{t-1}\|_2$, summing $1$ for orthogonal steps and $\sqrt{2}$ for diagonal steps.
+\item Overlap percentage: $100 \cdot |\{v \in F : \mathrm{visits}(v) > 1\}| / |F|$, counting unique revisited free cells rather than total revisit events (matching~\cite{shen2026cstar}).
+\item Turn score: $\lfloor \sum_{t=1}^{S-1} \theta_t / 90^\circ \rfloor$, where $\theta_t$ is the heading change in degrees between consecutive step vectors.
+\item Mean time per step: $1000 \cdot t_{\mathrm{wall}} / \max(1, S)$ in milliseconds.
+\end{enumerate}
+
+\subsection{Complexity Class and Reduction Sketch}
+
+Constructing any feasible complete walk on a fully known finite connected graph lies in P via depth-first or breadth-first traversal in $O(|F| + |E_G|)$ time. Finding a minimum-length complete walk, however, is NP-hard even offline. Itai, Papadimitriou, and Szwarcfiter~\cite{itai1982hamilton} proved that deciding whether a general induced orthogonal grid graph (representing a grid with obstacles) admits a Hamiltonian path is NP-complete. Given any 4-connected grid graph $G = (F, E_G)$ and start vertex $p_0 \in F$, we reduce directly to unit-cost offline CCPP: every step has cost at least $1$, and visiting all $|F|$ distinct vertices requires at least $|F| - 1$ edges. Therefore, $G$ admits a Hamiltonian path starting at $p_0$ if and only if the optimal coverage trajectory has length exactly $L_{\mathrm{OPT}} = |F| - 1$. Because the same reduction embeds inside arbitrary online instances once obstacles are revealed, optimal CCPP is NP-hard.
+
+Inside C*, the local coverage-hole routing subproblem reduces directly to the metric Traveling Salesman Problem (TSP) over shortest-path distances in the known free-space subgraph, which is NP-hard~\cite{aarts2003localsearch,shen2026cstar} and thus handled heuristically via nearest neighbor and 2-opt refinement. For the general finite-horizon POMDP planning problem underlying end-to-end RL, Papadimitriou and Tsitsiklis~\cite{papadimitriou1987complexity} established PSPACE-completeness for exact policy optimization. That classification applies to general exact POMDPs rather than claiming that our specific grid benchmark is PSPACE-hard; it explains why approximate policy optimization such as PPO carries no polynomial-time or global-optimality guarantee.
+
+\section{Online Coverage Algorithms}
+
+\subsection{BA* and BCD-BFS Baseline}
+
+Online Boustrophedon A* (BA*)~\cite{viet2013bastar} alternates between direct local sweeping and heuristic backtracking. At each step, the robot inspects its known free unvisited neighbors ordered by a fixed directional priority (\texttt{N, S, E, W}, optionally followed by \texttt{NE, NW, SE, SW}). It moves to the first available neighbor and appends all remaining unvisited neighbors to a backtracking candidate list $L$. When no direct unvisited neighbor remains, BA* filters $L$ to remove cells already covered, returns success if $L$ is empty, and otherwise invokes binary-heap A* from its current position to every remaining candidate in $L$ over the known traversable belief graph. It selects the candidate yielding the shortest A* path and executes it step by step while sensing after every move. Algorithm~\ref{alg:bastar} summarizes this procedure.
+
+\begin{algorithm}[H]
+\caption{Online BA* Exploration and Backtracking}
+\label{alg:bastar}
+\begin{algorithmic}[1]
+\Require Environment interface, sensor radius $r$, motion connectivity, budget $S_{\max}$.
+\State Sense initial neighborhood; initialize candidate list $L \gets \emptyset$.
+\While{steps $< S_{\max}$}
+  \State $N \gets$ unvisited known-free neighbors ordered by fixed priority
+  \If{$N \neq \emptyset$}
+    \State Select first $(d, c) \in N$; append remaining distinct $c' \in N \setminus \{c\}$ to $L$
+    \State Execute step $d$; sense and update belief
+  \Else
+    \State Filter $L \gets \{c \in L : B[c] = \textsc{free}\}$
+    \If{$L = \emptyset$} \Return \textsc{true} \EndIf
+    \State $p^* \gets \arg\min_{c \in L} |\mathrm{A}^*(B, \mathrm{pos}, c)|$
+    \If{$p^*$ does not exist} \Return \textsc{false} \EndIf
+    \State Follow $p^*$, sensing at each step
+  \EndIf
+\EndWhile
+\State \Return \textsc{false}
+\end{algorithmic}
+\end{algorithm}
+
+To evaluate the design choice of direct neighbor-priority sweeping with A* backtracking against cellular decomposition, our BA* component also implements an online Boustrophedon Cellular Decomposition baseline with Breadth-First Search navigation (BCD-BFS). BCD-BFS partitions currently discovered free columns into maximal contiguous vertical cells whenever connectivity changes between adjacent columns, prioritizes covering uncovered cells sequentially inside discovered regions, and uses BFS over the belief map to transit between cell targets.
+
+\subsection{Simplified \texorpdfstring{$\varepsilon^*$}{epsilon*}}
+
+The original $\varepsilon^*$ algorithm by Song and Gupta~\cite{song2018epsstar} plans in continuous geometry using an Exploratory Turing Machine (ETM) supervising navigation over Multiscale Adaptive Potential Surfaces (MAPS). Following Topic~8's explicit specification of a simplified $\varepsilon^*$, our implementation is a discrete grid adaptation that omits the ETM supervisor, MAPS hierarchy, continuous geometry, and vehicle dynamics. It should not be interpreted as a reproduction of Song and Gupta's full planner; rather, it provides a clean, fast, deterministic grid baseline inspired by adaptive back-and-forth sweeping and escape from local extrema.
+
+At each planning step, \texttt{EpsilonStarRobot} runs BFS over known passable cells (\textsc{covered} or \textsc{free}) using the exact no-corner-cut rule to find the nearest known unvisited \textsc{free} cell. The resulting parent-pointer route is cached in \texttt{plan} and followed one move at a time, sensing after every step. Tie-breaking between equidistant cells uses an alternating horizontal serpentine priority controlled by \texttt{sweep\_dx} $\in \{+1, -1\}$: neighbor order is \texttt{E, S, W, N, SE, NE, SW, NW} when sweeping east and \texttt{W, S, E, N, SW, NW, SE, NE} when sweeping west. Whenever a newly planned target starts on a different row or lies behind the current horizontal sweep direction, \texttt{sweep\_dx} flips sign. Algorithm~\ref{alg:eps} formalizes the loop.
+
+\begin{algorithm}[H]
+\caption{Simplified Grid $\varepsilon^*$ with Serpentine BFS Tie-Breaking}
+\label{alg:eps}
+\begin{algorithmic}[1]
+\Require Environment interface, sensor radius $r$, budget $S_{\max}$, flag \texttt{serpentine\_priority}.
+\State Sense initial neighborhood; initialize \texttt{plan} $\gets \emptyset$, $\mathrm{sweep} \gets +1$.
+\While{steps $< S_{\max}$}
+  \If{\texttt{plan} is empty}
+    \State \texttt{route} $\gets$ BFS to nearest known \textsc{free} cell using $\mathrm{sweep}$ order
+    \If{\texttt{route} is \textsc{none}} \Return \textsc{true} \EndIf
+    \State Flip $\mathrm{sweep}$ on row advance or horizontal backtrack; \texttt{plan} $\gets$ \texttt{route}
+  \EndIf
+  \State Pop next cell $q$ from \texttt{plan}; attempt move to $q$
+  \If{move fails} mark $q$ obstacle, clear \texttt{plan}, \textsc{continue} \EndIf
+  \State Update covered set, trail, and path length; sense and update belief
+\EndWhile
+\State \Return BFS(\ldots) is \textsc{none}
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{C* Using Rapidly Covering Graphs}
+
+C*~\cite{shen2026cstar} avoids both dense per-cell backtracking scans and reactive local-extrema traps by maintaining a sparse Rapidly Covering Graph (RCG) $\mathcal{G}_i = (\mathcal{N}_i, \mathcal{E}_i)$ along discovered boundaries on parallel vertical laps (grid columns separated by spacing $w = 1$). Each iteration executes four stages: navigate, sense, and cover along the active transition; perform progressive sampling on the newly discovered sampling front to create frontier nodes adjacent to obstacles or unknown cells; expand and prune the RCG by merging inessential vertical-lap nodes and removing redundant cross-lap edges; and select the next open goal node in priority order $L \to U \to D \to R$.
+
+When jumping left skips uncovered segments along the current column, \texttt{UpdateState} inserts an open link node so the skipped region cannot become stranded. A node is retained as essential if it borders unknown space, terminates a vertical lap, bridges an end node of an adjacent lap, is the active robot node, is a link node, or borders a closed same-lap node. When no adjacent open node exists, C* executes dead-end escape by running A* to the nearest open retreat node in $\mathcal{N}_{\mathrm{retreat}}$ (with a fallback scan over all known \textsc{free} cells if the retreat set is empty). Before traversing normal laps, C* inspects adjacent nodes for enclosed open components representing incipient coverage holes; if detected (capped at 35 nodes/cells for bounded runtime), it computes pairwise shortest-path costs via multi-target Dijkstra, sets start/end constraints matching the three boundary conditions of~\cite{shen2026cstar}, solves a local TSP tour via nearest neighbor followed by 2-opt swaps, and clears the hole in situ. Algorithm~\ref{alg:cstar} details the loop.
+
+\begin{algorithm}[H]
+\caption{Online C* Main Loop with RCG Pruning and Proactive Hole TSP}
+\label{alg:cstar}
+\begin{algorithmic}[1]
+\Require Environment interface, sensor radius $r$, motion connectivity, budget $S_{\max}$.
+\State Sense initial neighborhood; run \texttt{SampleAndUpdateRCG}.
+\While{steps $< S_{\max}$}
+  \State $(\hat{n}_{i+1}, \mathrm{tag}) \gets$ \texttt{SelectGoalNode}($\hat{n}_i$) in priority $L \to U \to D \to R$
+  \If{$\hat{n}_{i+1} \neq \textsc{none}$}
+    \State \texttt{UpdateState}($\hat{n}_i, \hat{n}_{i+1}, \mathrm{tag}$); insert link nodes if jumping left over a gap
+    \State $\mathcal{N}_i^{\mathrm{CH}} \gets$ \texttt{DetectCoverageHoles}($\mathcal{G}_i, \hat{n}_i, \hat{n}_{i+1}$)
+    \If{$\mathcal{N}_i^{\mathrm{CH}} \neq \emptyset$ and \texttt{HandleCoverageHoles} (NN + 2-opt) succeeds}
+      \State \texttt{SampleAndUpdateRCG}; \textsc{continue}
+    \EndIf
+    \State Follow vertical lap or A* path to $\hat{n}_{i+1}$, closing crossed open nodes
+    \State Update $\hat{n}_i$; \texttt{SampleAndUpdateRCG}
+  \Else
+    \State Close $\hat{n}_i$; run A* to nearest retreat node (fallback: nearest known \textsc{free} cell)
+    \If{no reachable target exists} \Return \textsc{true} iff no known \textsc{free} cells remain \EndIf
+    \State Follow A* escape path; update $\hat{n}_i$; \texttt{SampleAndUpdateRCG}
+  \EndIf
+\EndWhile
+\State \Return \textsc{false}
+\end{algorithmic}
+\end{algorithm}
+
+Two discrete-grid implementation details separate our Python reproduction from the continuous formulation of~\cite{shen2026cstar}. First, continuous spacing $w \le 2r_c$ maps to $w = 1$ grid cell with 8-neighbor obstacle/unknown sampling checks and deterministic minimum $(|\Delta y|, y)$ tie-breaking. Second, edge insertion connects every passable node in $\{x-1, x+1\} \times \{y-1, y, y+1\}$, allowing crossing diagonal edges inside a $2 \times 2$ free block whenever both endpoints remain essential. Section~\ref{sec:exp_rcg} verifies empirically that this causes strict Euler-bound violations ($|E| > 3|N|-6$) at $r \ge 5$ on complex random maps.
+
+\subsection{Grid Reinforcement Learning (SGCNN + Masked PPO)}
+
+Our end-to-end learning component adapts Jonnarth, Zhao, and Felsberg~\cite{jonnarth2024rl} to the discrete Topic~8 grid environment. Table~\ref{tab:rl_fidelity} documents every major divergence from the continuous-control reference system. Because the grid robot has no heading, egocentric maps are translation-centered without rotation; discrete masked PPO~\cite{schulman2017ppo} replaces continuous Soft Actor-Critic (SAC)~\cite{haarnoja2018sac}; and a compact 263{,}753-parameter SGCNN replaces the paper's approximately 0.8M-parameter network.
+
+\begin{table}[H]
+\centering
+\caption{Fidelity comparison between Jonnarth et al.~\cite{jonnarth2024rl} and our discrete-grid RL adaptation.}
+\label{tab:rl_fidelity}
+\scriptsize
+\setlength{\tabcolsep}{4.0pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{p{2.3cm}p{5.5cm}p{5.8cm}}
+\toprule
+Aspect & Jonnarth et al. (ICML 2024)~\cite{jonnarth2024rl} & Discrete-grid Topic 8 adaptation \\
+\midrule
+Workspace & Continuous 2D, lidar rays, heading, 0.5~s step & Finite 8-connected grid, LOS radius $r \in \{2,5\}$ \\
+Action space & Continuous $(v, \omega) \in [-1,1]^2$ & 8 masked compass moves (\texttt{N,S,E,W,NE,NW,SE,SW}) \\
+Algorithm & SAC, $5\times10^5$ replay buffer, 8M iterations & Masked PPO, 8 envs x 128 steps, 400{,}384 env steps/radius \\
+Observation & 4 scales, 32x32, factor 4 + lidar vector & 4 scales, 15x15, factor 2 (blocks 1/2/4/8) + 48-dim local \\
+Channels & Coverage, obstacle, frontier maps & Covered, obstacle, unknown, frontier (max-pooled) \\
+Network & SGCNN ($\approx$0.8M params), separate actor/critics & Shared SGCNN (263{,}753 params), 8-logit + value heads \\
+Reward & Area + inc. TV ($\lambda=0.2$ or $1$) + coll. $-10$ + const. $-0.1$ & Grid area ($1.0$) + inc. TV ($\lambda=0.2$) + coll. $-10$ + const. $-0.1$ \\
+Curriculum & 8 progressive levels, 90--99\% goals & 5 procedural stages (seeds $\ge 100{,}000$), disjoint from eval. \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+At each step, \texttt{ObsBuilder} constructs a $4 \times 4 \times 15 \times 15$ float32 tensor over windows of side $15, 30, 60, 120$ cells centered on the robot. Covered, obstacle, and unknown channels are block-averaged at coarser scales, whereas the frontier channel (known \textsc{free}, non-covered cells with a 4-connected \textsc{covered} neighbor) uses max-pooling so distant unexplored frontiers remain visible at coarse scale. A 48-value local vector appends the 8-bit valid-action mask, one-hot previous action, and four binary status flags for each of the 8 neighbors. Four grouped convolutional layers (\texttt{groups=4}) keep scales isolated prior to flattening into 576 map features, which fuse with 128 encoded local features through two 256-unit linear layers into the policy and value heads.
+
+The discrete isotropic total variation of the binary coverage map $C$ is
+\begin{equation}
+V(C) = \sum_{x,y} \sqrt{(C(x+1,y)-C(x,y))^2 + (C(x,y+1)-C(x,y))^2}.
+\end{equation}
+Flipping a newly entered cell $(x, y)$ from $0$ to $1$ alters only anchors $(x,y)$, $(x-1,y)$, and $(x,y-1)$, allowing exact $O(1)$ computation of the incremental reward $R_{\mathrm{TV}}^I(t) = -0.2 \cdot (V(C_t) - V(C_{t-1})) / 2$. Since $|R_{\mathrm{TV}}^I| \le 0.2(2+\sqrt{2})/2 \approx 0.341 < 1.0 = R_{\mathrm{area}}$, visiting a new cell always yields positive net progress relative to revisiting covered space. The full reward is $R_t = R_{\mathrm{area}} + R_{\mathrm{TV}}^I + R_{\mathrm{coll}} + R_{\mathrm{const}}$. Two separate checkpoints (\texttt{ppo\_r2\_diag.pt} and \texttt{ppo\_r5\_diag.pt}) were trained for 400{,}384 steps (391 PPO updates, seed 0) across five procedural stages with seeds $\ge 100{,}000$, strictly disjoint from the 25 evaluation maps. Evaluation executes deterministic masked argmax (\texttt{escape\_steps=0} for pure RL).
+
+\section{Algorithm Analysis}
+
+\subsection{Correctness, Invariants, Termination, and Guarantee Class}
+
+\begin{theorem}[Complete Coverage of BA*, Simplified $\varepsilon^*$, and C* on Finite Connected Grids]
+Let $G = (F, E_G)$ be a finite, static, 4-connected grid graph with start cell $p_0 \in F$. Under exact localization, noiseless line-of-sight sensing of radius $r \ge 1$, successful legal moves, and identical no-corner-cut rules in planning and execution, Algorithms~\ref{alg:bastar}, \ref{alg:eps}, and~\ref{alg:cstar} (without an active step-cap termination) terminate in finitely many steps and visit every cell $v \in F$.
+\end{theorem}
+
+\begin{proof}
+Each algorithm maintains monotonic cell-state progression $\textsc{unknown} \to \textsc{free} \to \textsc{covered}$ (obstacles never change state), and every \textsc{covered} cell remains reachable from the current position $p_t$ through the subgraph of visited cells.
+
+For finite termination, every planning episode targets at least one unvisited \textsc{free} cell using a finite collision-free route within the known passable subgraph. Executing the route marks at least one previously \textsc{free} cell as \textsc{covered} (BA* directly or after A* backtracking; simplified $\varepsilon^*$ at the end of its cached BFS route; C* along normal laps, TSP hole tours, or retreat/fallback A* escapes). Because $|F|$ is finite, at most $|F| - 1$ new coverage events can occur, and each connecting route has length at most $|F| - 1$, guaranteeing finite termination.
+
+For completeness, suppose for contradiction that any of the three algorithms returns \textsc{true} while a nonempty unvisited subset $U = F \setminus C$ remains, where $C$ is the covered set containing $p_0$. Because $G$ is 4-connected, there exists an orthogonal edge $(c, u) \in E_G$ with $c \in C$ and $u \in U$. When the robot visited $c$, cell $u$ lay at Euclidean distance $1 \le r + 0.5$ with zero intermediate occluding cells, so line-of-sight sensing revealed $u$ and recorded it in the belief map as \textsc{free}. Furthermore, $p_{\mathrm{final}} \in C$ connects to $c \in C$ via visited cells and onward to $u$ via $(c, u)$, so $u$ is reachable in the known passable belief graph:
+\begin{itemize}
+\item In BA*, $u$ was appended to candidate list $L$ when it was first identified as an unchosen free neighbor during traversal of $c$ (or adjacent cells), and since $u \notin C$, it could not be removed by filtering. Hence $L \neq \emptyset$ and A* finds a path to $u$, contradicting termination.
+\item In simplified $\varepsilon^*$, $u$ is a known unvisited \textsc{free} cell reachable from $p_{\mathrm{final}}$ over known passable cells, so BFS cannot return \textsc{none}, contradicting termination.
+\item In C*, link-node creation preserves skipped open vertical-lap segments and pruning retains nodes adjacent to unknown or closed same-lap regions. Even if $u$ were momentarily absent from the RCG, the dead-end escape fallback scans all known \textsc{free} cells and finds an A* path to $u$, contradicting termination.
+\end{itemize}
+In all three cases $U = \emptyset$, completing the proof.
+\end{proof}
+
+Guarantee classification differs sharply across paradigms. Under the stated static, exact-sensing grid model, BA*, BCD-BFS, simplified $\varepsilon^*$, and C* are deterministically complete (not merely probabilistically complete). In continuous workspaces with curved boundaries, C* achieves resolution completeness for lap spacing $w \le 2r_c$~\cite{shen2026cstar}. None of the classical online heuristics provides global optimality or a constant-factor $\alpha$-approximation guarantee on arbitrary grids. For Grid RL, an empty frontier at the start of an iteration constitutes a sound completion certificate by the same boundary-discovery argument above; however, PPO provides no guarantee that the learned policy ever reaches an empty frontier or escapes deterministic limit cycles. Its guarantee class is therefore no formal guarantee.
+
+\subsection{Time and Space Complexity Analysis}
+
+Table~\ref{tab:complexity} compares worst-case time complexity, per-iteration complexity, and space complexity across all five implemented algorithms in terms of free cells $N = |F|$, bounding grid area $A$, RCG node/edge counts $|\mathcal{N}|, |\mathcal{E}|$, retreat candidates $|\mathcal{N}_{\mathrm{ret}}|$, hole size $|\mathcal{N}_{\mathrm{CH}}| \le 35$, and sensing radius $r$. Line-of-sight sensing evaluates $O(r^2)$ offsets, each checking up to $O(r)$ Bresenham cells, giving $O(r^3)$ simulator-side cost per move and $O(r^2)$ robot-side belief updates. For fixed $r$, sensing is $O(1)$ in $N$, though Section~\ref{sec:exp_scaling} shows it dominates wall-clock time at $r=5$ for fast planners such as simplified $\varepsilon^*$.
+
+\begin{table}[H]
+\centering
+\caption{Worst-case time complexity, per-iteration cost, space complexity, and primary data-structure drivers across all implemented planners ($N = |F|$, $A$ = bounding grid area, fixed $r$).}
+\label{tab:complexity}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.8cm}>{\raggedright\arraybackslash}p{2.25cm}>{\raggedright\arraybackslash}p{2.15cm}>{\raggedright\arraybackslash}p{1.75cm}>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}p{2.85cm}}
+\toprule
+Algorithm & Worst-case total & Per-iteration & Space & Guarantee & Key data structures \\
+\midrule
+BA* & $O(N^2 \log N)$ & $O(N \log N)$ / $O(N^2 \log N)^*$ & $O(N)$ & Complete (det.) & Dict belief, list $L$, binary-heap A* \\
+BCD-BFS & $O(N^2)$ & $O(N)$ & $O(N)$ & Complete (det.) & Column dict, cell map, FIFO BFS queue \\
+Simp. $\varepsilon^*$ & $O(N^2)$ & $O(N)$ & $O(N)$ & Complete (det.) & Dict belief, FIFO \texttt{deque}, list plan (\texttt{pop(0)}) \\
+C* (Python) & $O(N^2 \log N)$ & $O(|\mathcal{N}_{\mathrm{ret}}| N \log N)$ & $O(N + |\mathcal{N}| + |\mathcal{E}|)$ & Complete (det.) & Dict belief, RCG adj. sets, heap A*/Dijkstra \\
+Grid RL (PPO) & $O(T(A + C_{\mathrm{nn}}))$ & $O(A + C_{\mathrm{nn}})$ & $O(A + T + |\theta|)$ & None (cert. only) & Belief dicts, $120^2$ NumPy grid, 263k SGCNN \\
+\bottomrule
+\end{tabular}}
+\vspace{0.2em}
+{\scriptsize \emph{Note:} $^*$BA* executes one A* search per remaining backtrack candidate in $L$ (up to $O(N)$ candidates in the worst case), yielding $O(N^2 \log N)$ worst-case backtracking cost. C* theoretical paper bounds assume $O(|\mathcal{S}_i|)$ incremental updates~\cite{shen2026cstar}, whereas our Python implementation performs linear column scans during node insertion and pruning ($O(|\mathcal{S}_i||\mathcal{N}|)$ and $O(|\mathcal{N}||\Delta_i|)$).}
+\end{table}
+
+In simplified $\varepsilon^*$, storing the cached route as a Python list consumed via \texttt{pop(0)} adds an avoidable $O(N)$ shift per step (keeping total time $O(N^2)$, easily eliminated using a \texttt{deque} or index cursor). In C*, node insertion scans existing nodes for same-column vertical neighbors, and dead-end escape invokes binary-heap A* for each retreat node, matching the profiling distribution in Section~\ref{sec:exp_scaling}. In Grid RL, the SGCNN forward pass has fixed $O(1)$ input dimensions ($4 \times 4 \times 15 \times 15$ plus 48 scalars) with a large constant $C_{\mathrm{nn}}$, while \texttt{ObsBuilder} scans belief/covered/frontier dictionaries and allocates a $120 \times 120$ finest-scale array on every step. Model checkpoints occupy 1.06~MB each on disk (263{,}753 fp32 parameters), and training uses a rollout buffer of about 14.7~MB (8 envs $\times$ 128 steps) with no replay buffer.
+
+\subsection{Competitive Analysis and Adversarial Constructions}
+
+Gabriely and Rimon~\cite{gabriely2003competitive} prove a tight competitive ratio of $2$ for their Spiral-STC and Scan-STC algorithms in a square-tool grid model where coarse cells have size $2 \times 2$ tool widths: path length never exceeds $(n + m)D \le 2 l_{\mathrm{opt}}$, and no online planner in that model can guarantee better than $(2 - \varepsilon) l_{\mathrm{opt}}$. That published theorem provides an important theoretical benchmark for online CCPP, but it applies specifically to Spiral-STC and Scan-STC under their tool-decomposition assumptions, not to BA*, BCD-BFS, simplified $\varepsilon^*$, C*, or Grid RL. For simplified $\varepsilon^*$, combining the trivial MST lower bound $L_{\mathrm{OPT}} \ge N - 1$ with the route-length upper bound $\sqrt{2}(N-1)^2$ yields only the loose linear bound $w(\mathrm{ALG})/w(\mathrm{OPT}) \le \sqrt{2}(N-1)$.
+
+Adversarial geometries expose where online backtracking dominates cost. On a comb maze with $k$ parallel 1-cell-wide dead-end corridors of depth $d$ connected only along a bottom hallway, any complete tour starting at the top-left corner must descend and ascend every interior corridor, forcing $L_{\mathrm{OPT}} / (N - 1) \to 2$ as $d$ grows. Narrow single-cell corridors, tight doorways between large rooms, and bottleneck partitions stress both frontier rediscovery and policy generalization. Section~\ref{sec:exp_adv} evaluates all four planners on five shared adversarial layouts (1-cell corridor, comb maze, narrow doorways, bottleneck rooms, and inward spiral), plus C*'s two larger TSP-focused grids (\texttt{adv\_comb} and \texttt{adv\_chokepoint\_rooms}).
+
+\section{Unified Experimental Evaluation and Four-Way Comparison}
+
+\subsection{Benchmark Protocol, Verification Parity, and Timing Provenance}
+
+All quantitative four-way comparisons use the exact same 25 connected environments: 20 cluster-plus-noise random maps (\texttt{rand\_01}--\texttt{rand\_20}, seeds 42--61, sizes cycling over $15\text{--}30 \times 20\text{--}40$) and 5 fixed indoor floor plans (\texttt{indoor\_apartment}, \texttt{indoor\_office}, \texttt{indoor\_warehouse}, \texttt{indoor\_corridors}, \texttt{indoor\_lab}). Free-cell counts span $|F| \in [265, 1093]$ (mean 604.2). Every deterministic run uses 8-connected motion without corner cutting, \texttt{line\_of\_sight=True}, row-major top-left start, $r \in \{2, 5\}$, and \texttt{max\_steps=100000}.
+
+Because the classical planners are deterministic, one run per map uniquely determines their trajectories and route metrics. Re-executing our consolidated Python package (\texttt{src/ccpp/}) across all 25 maps at both $r=2$ and $r=5$ achieved exact floating-point parity against the canonical stored CSVs: 75/75 runs at $r=2$ and 75/75 runs at $r=5$ matched on \texttt{coverage\_pct}, \texttt{path\_length}, \texttt{overlap\_pct}, \texttt{num\_turns}, and \texttt{steps} with maximum absolute difference $0.0$. Furthermore, 16/16 non-PyTorch unit tests pass in \texttt{code/tests/test\_all\_algorithms.py} (covering environment physics, corner-cutting, Bresenham occlusion, connectivity cleaning, MST, Held--Karp DP, Wilcoxon/Holm statistics, BA*/BCD backtracking, C* RCG/link nodes, simplified $\varepsilon^*$ serpentine tie-breaking, and RL zero-leakage observation/TV exactness; the SGCNN parameter test skips automatically when PyTorch is absent).
+
+Transparent timing provenance is essential when integrating work produced across multiple machines:
+\begin{itemize}
+\item Unified local CPU refresh (23 December 2026): BA*, C*, and simplified $\varepsilon^*$ timings, component shares, and \texttt{tracemalloc} peak memory in Tables~\ref{tab:master_4way}--\ref{tab:split_median} and Figure~\ref{fig5_scaling_profiling} were recorded through the same timed wrapper on Linux, Intel Core i5-6200U (4 logical CPUs, 5.62~GB RAM), Python 3.12.13, NumPy 2.5.5.
+\item C* standalone suite (Tables~\ref{tab:ablations_combined} C* rows, \ref{tab:cstar_radius}, and Figure~\ref{fig:cstar_rcg}): executed on Windows 11, Intel Core i5-13500H (12 cores / 16 threads, 15.64~GB RAM), Python 3.12.10, NumPy 2.5.4. All route metrics agree identically with the Linux refresh; only wall-clock step times differ by machine (e.g., 0.179/0.349~ms/step on i5-13500H vs. 0.377/0.732~ms/step on i5-6200U).
+\item Grid RL evaluation and training: deterministic 100{,}000-step evaluation and PPO training ran on Kaggle (2$\times$ NVIDIA Tesla T4 GPUs, Python 3.13.16, PyTorch 2.11.0+cu130; training wall times 784.55~s at $r=2$ and 869.55~s at $r=5$). The 30-rollout stochastic RL evaluation ran on the local CPU (PyTorch 2.15.0+cpu; 4{,}764.78~s at $r=2$ and 4{,}239.48~s at $r=5$). RL timings are therefore not directly interchangeable with the local CPU baseline timings.
+\item BA* vs. BCD-BFS comparison (Table~\ref{tab:ablations_combined} top block): executed together in a single local Windows session for fair relative runtime comparison.
+\end{itemize}
+
+\input{tables_main.tex}
+
+\subsection{Master Four-Way Benchmark Comparison}
+
+Tables~\ref{tab:master_4way} and~\ref{tab:split_median} and Figure~\ref{fig:4way_metrics} present the unified results across all 25 benchmark environments. BA*, C*, and simplified $\varepsilon^*$ complete every map with 100.00\% coverage at both radii. Both BA* and simplified $\varepsilon^*$ produce identical routes at $r=2$ and $r=5$ across all 25 maps, reflecting an empirical invariance on these layouts rather than a theorem. C* improves substantially with wider sensing, reducing mean path length from 676.67 to 658.74 and mean overlap from 9.73\% to 7.73\% as $r$ increases from $2$ to $5$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig1_4way_metrics.pdf}
+\caption{Four-way metric summary across the 25 benchmark maps at $r=2$ (top) and $r=5$ (bottom), showing means and standard-deviation whiskers. Pure RL deterministic runs hit the 100{,}000-step cap on every map; path length and turn totals are shown in callouts so complete planners remain legible.}
+\label{fig:4way_metrics}
+\end{figure}
+
+Table~\ref{tab:wilcoxon_all} reports two-sided paired Wilcoxon signed-rank tests with Holm--Bonferroni family-wise correction across all 30 pairwise tests per radius. Among the three complete planners, every pairwise difference in path length and turn score is statistically significant after global Holm correction except BA* versus simplified $\varepsilon^*$ on path length (raw $p = 0.012$, global Holm $p = 0.086$ at $r=2$ and $0.074$ at $r=5$), and BA* versus simplified $\varepsilon^*$ on overlap is not significant ($p = 0.080$). C* achieves significantly shorter paths and lower overlap than both BA* and simplified $\varepsilon^*$ at both radii (global Holm $p \le 0.0011$). Conversely, simplified $\varepsilon^*$ achieves significantly fewer turns than both BA* (168.76 vs. 192.40, global Holm $p = 0.0075$) and C* (vs. 208.64 at $r=2$, $p = 0.0022$; vs. 204.00 at $r=5$, $p = 0.0029$), as well as significantly faster per-step execution in the shared profiling pass (0.0542~ms/step at $r=2$ and 0.2419~ms/step at $r=5$, $p \le 3.92 \times 10^{-4}$).
+
+Comparing complete planners against deterministic pure RL yields unanimous 25/25 map dominance in coverage, path length, turn score, and step time (all 18 tests global Holm $p \le 0.0022$). Notably, pure RL at $r=5$ exhibits a lower mean overlap percentage (5.25\%) than the complete planners (7.73\%--16.40\%). This must not be misread as efficiency: because overlap counts unique revisited cells divided by $|F|$, an agent trapped in a tight local cycle over a small subset of cells records a small unique-revisit percentage while traversing 100{,}000 steps and leaving 34.35\% of the environment uncovered.
+
+\subsection{Coverage Dynamics and Trajectory Structure}
+
+Figure~\ref{fig:cov_curves} plots coverage percentage against steps executed on three representative maps (\texttt{rand\_04}, \texttt{indoor\_office}, and \texttt{indoor\_warehouse}). The three classical planners exhibit near-unit coverage slopes during open sweeps, interrupted by brief horizontal plateaus marking dead-end escapes or cross-room transitions. C* finishes earliest on all three layouts, reaching 100\% on \texttt{indoor\_warehouse} in exactly 627 steps at $r=5$ (0.0\% overlap, optimal $L/\mathrm{MST} = 1.000$). Pure RL reference lines mark final deterministic coverage after 100{,}000 steps, highlighting large shortfalls on \texttt{indoor\_office} (35.3\% at $r=2$, 52.0\% at $r=5$).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig2_coverage_curves.pdf}
+\caption{Coverage progress versus steps executed on \texttt{rand\_04}, \texttt{indoor\_office}, and \texttt{indoor\_warehouse}. Horizontal dotted/dashed lines mark pure RL final deterministic coverage after 100{,}000 steps.}
+\label{fig:cov_curves}
+\end{figure}
+
+Figure~\ref{fig:trajs} visualizes trajectories and revisit heatmaps at $r=2$. BA* and C* perform vertical column sweeps, whereas simplified $\varepsilon^*$ performs horizontal row sweeps. On \texttt{indoor\_office}, C* confines revisit clusters to doorway transitions and clears interior pockets in situ via local TSP (11.6\% overlap vs. 17.9\% for BA* and 17.3\% for simplified $\varepsilon^*$). On \texttt{rand\_04}, simplified $\varepsilon^*$ produces the fewest turns (198 vs. 235 for BA* and 259 for C*) because long horizontal rows require fewer direction reversals across the $30 \times 40$ grid aspect ratio.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig3_trajectories.pdf}
+\caption{Trajectories and cell revisit maps on \texttt{rand\_04} and \texttt{indoor\_office} at $r=2$. Green circles mark start cells; red stars mark final positions; orange cells indicate revisits ($\ge 2$ visits).}
+\label{fig:trajs}
+\end{figure}
+
+\subsection{C* Rapidly Covering Graph Evolution and Planarity Audit}
+\label{sec:exp_rcg}
+
+Figure~\ref{fig:cstar_rcg} reproduces the milestone evolution and structural diagnostics from the C* component study. On \texttt{indoor\_office} ($r=5$), the RCG expands progressively along discovered walls (step 127), triggers retreat-node A* escape from a dead-end room (step 164), detects and resolves an enclosed pocket via local TSP in magenta (step 567), and finishes with 8.7\% overlap (step 770). Auditing Euler's planar edge bound $|E| \le 3|N| - 6$ across all 25 maps confirms 0/25 violations at $r \in \{1, 2, 3\}$ (mean final nodes 210.4, or 36.4\% of $|F|$, at $r=2$). However, because our discrete-grid edge insertion connects all passable diagonal neighbors across adjacent columns, crossing diagonals occur inside $2 \times 2$ free clusters at larger radii, raising violations to 8/25 at $r=5$ (worst case \texttt{rand\_08}: $|N|=849, |E|=2953 > 2541$) and 11/25 at $r=8$ (Table~\ref{tab:cstar_radius}).
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[t]{0.96\textwidth}
+\centering
+\includegraphics[width=\textwidth]{fig4a_cstar_rcg_snapshots.pdf}
+\caption{Milestone RCG evolution snapshots of C* ($r=5$) on \texttt{indoor\_office}.}
+\end{subfigure}
+\vspace{0.5em}
+\begin{subfigure}[t]{0.92\textwidth}
+\centering
+\includegraphics[width=\textwidth]{fig4b_cstar_rcg_euler.pdf}
+\caption{Final RCG node count $|N|$ vs. $|F|$ and edge count $|E|$ against Euler's planar bound $3|N|-6$.}
+\end{subfigure}
+\caption{C* Rapidly Covering Graph diagnostics across the 25-map benchmark suite.}
+\label{fig:cstar_rcg}
+\end{figure}
+
+\subsection{Empirical Scaling and Component Profiling}
+\label{sec:exp_scaling}
+
+Figure~\ref{fig5_scaling_profiling}(a) displays log-log per-step runtime against free-cell count $|F|$ across all 25 maps. Fitting total elapsed runtime on the unified 23 December profiling pass yields power-law exponents of $2.24$ ($R^2 = 0.592$) at $r=2$ and $1.90$ ($R^2 = 0.639$) at $r=5$ for BA*, consistent with repeated A* searches over growing backtrack candidate lists ($O(N^2 \log N)$ worst case). C* exhibits slopes of $1.41$ ($R^2 = 0.909$) at $r=2$ and $1.36$ ($R^2 = 0.959$) at $r=5$; in the separate controlled $15 \times 15$ to $50 \times 50$ grid scaling experiment (3 seeds per size), C* total runtime scales as $|F|^{1.27}$ ($r=2$) and $|F|^{1.42}$ ($r=5$), while language-independent expanded nodes grow as $|F|^{2.01}$ and $|F|^{1.71}$. Simplified $\varepsilon^*$ scales near-linearly at $0.97$ ($R^2 = 0.963$) at $r=2$ and $1.04$ ($R^2 = 0.905$) at $r=5$ (matching its independent three-repeat median scaling slopes of $0.965$ and $1.028$), because most BFS expansions resolve locally within a few steps on these layouts. Pure RL per-step time grows weakly with slope $0.202$ ($R^2 = 0.708$) at $r=2$ and $0.155$ ($R^2 = 0.503$) at $r=5$, reflecting fixed SGCNN inference cost dominating the small map sizes.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig5_scaling_profiling.pdf}
+\caption{Empirical scaling and profiling across all four methods. (a) Log-log per-step runtime versus $|F|$ across 25 maps (BA*, C*, simplified $\varepsilon^*$ from the unified local CPU pass; pure RL from the Kaggle session). (b) Share of step time spent in sensing, planning/observation construction, SGCNN inference, and movement/bookkeeping.}
+\label{fig5_scaling_profiling}
+\end{figure}
+
+Figure~\ref{fig5_scaling_profiling}(b) reveals sharply distinct computational bottlenecks. In BA*, planning (primarily repeated A* calls) consumes 97.4\% of step time at $r=2$ and 84.5\% at $r=5$. In C*, planning consumes 90.5\% at $r=2$ and 73.1\% at $r=5$, while fine-grained C* profiling on Windows shows hole detection/TSP rising from 15.5\% ($r=2$) to 32.7\% ($r=5$) and line-of-sight sensing rising from 11.2\% to 30.1\%. In simplified $\varepsilon^*$, planning is so lightweight (0.023~ms/step at $r=2$, 0.042~ms/step at $r=5$) that simulator-side line-of-sight sensing consumes 55.6\% of step time at $r=2$ and 82.2\% at $r=5$. In the supplementary CPU microprofile of Grid RL (5 maps, 1{,}000 steps), the SGCNN forward pass (45.7\% at $r=2$, 42.0\% at $r=5$) and multi-scale observation builder (41.3\% and 39.0\%) dominate, leaving only 1.8\% and 7.4\% for sensing.
+
+\subsection{Design Choices, Ablations, and Sensor-Radius Sensitivity}
+
+Table~\ref{tab:ablations_combined} and Figure~\ref{fig:ablations} consolidate the three component ablation studies. First, comparing BA* against BCD-BFS across all 25 maps at $r=2$ demonstrates a clear quality-versus-speed trade-off: BA* reduces mean path length by 39.1\% (725.12 vs. 1190.90, paired Wilcoxon $p = 1.31 \times 10^{-5}$), cuts overlap from 67.74\% to 16.40\% ($p = 1.31 \times 10^{-5}$), and lowers turns by 27.7\% (192.4 vs. 266.2, $p = 1.31 \times 10^{-5}$). Conversely, BCD-BFS runs 3.4 times faster in our unified Windows pass (0.139~s vs. 0.474~s total across 25 maps; 4.4 times faster in the original BA* report notebook), confirming that cell-level BFS avoids repeated candidate-by-candidate A* searches at the expense of substantial transit overlap.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig6_ablations_sensitivity.pdf}
+\caption{Summary of component ablations and sensitivity analyses across 25 maps. (a) BCD-BFS normalized relative to BA* ($r=2$). (b) Simplified $\varepsilon^*$ serpentine sweep tie-break ON versus OFF. (c) C* sensor-radius sweep comparing mean overlap against Euler planar-bound violations.}
+\label{fig:ablations}
+\end{figure}
+
+Second, toggling \texttt{serpentine\_priority} in simplified $\varepsilon^*$ demonstrates that the sweep tie-break is specifically a turn-reduction heuristic rather than a path-shortening heuristic. Enabling sweep priority reduces mean turns by 60.96 (168.76 vs. 229.72, $p = 1.57 \times 10^{-5}$) while increasing mean path length by 35.15 (708.86 vs. 673.71, $p = 4.85 \times 10^{-5}$) and mean overlap by 4.31 percentage points (15.17\% vs. 10.86\%, $p = 1.33 \times 10^{-4}$).
+
+Third, ablating C* confirms that proactive TSP hole handling delivers statistically significant reductions in both length and overlap at $r=2$ (length 676.67 vs. 692.57, $p = 2.6 \times 10^{-4}$; overlap 9.73\% vs. 11.78\%, $p = 0.0025$) and $r=5$ (length 658.74 vs. 681.97, $p = 3.6 \times 10^{-5}$; overlap 7.73\% vs. 10.32\%, $p = 9.6 \times 10^{-5}$). Disabling 8-connected diagonal motion degrades overlap significantly at $r=5$ (7.73\% to 10.40\%, $p = 5.6 \times 10^{-5}$). Across the sensor-radius sweep $r \in \{1, 2, 3, 5, 8\}$ (Table~\ref{tab:cstar_radius}), overlap drops sharply from 14.68\% ($r=1$) to 9.73\% ($r=2$), reaches its optimum of 7.73\% at $r=5$, and rebounds slightly to 8.89\% at $r=8$ on random maps while step time rises to 1.004~ms and Euler violations climb to 11/25.
+
+\subsection{Exact Held--Karp Optimality Gap and Adversarial Stress Tests}
+\label{sec:exp_adv}
+
+Because the 25-map MST lower bound equals $N - 1$ on every 4-connected grid (a valid but loose bound), Table~\ref{tab:held_karp_3way} and Figure~\ref{fig:opt_adv}(a) compute exact offline open-path optima $L_{\mathrm{OPT}}$ via Held--Karp dynamic programming on 8 diverse small connected grids ($|F| \in [16, 18]$). C* achieves zero optimality gap on 5 of 8 instances at both radii, with mean gaps of +3.84\% ($r=2$, worst +13.3\%) and +3.35\% ($r=5$, worst +11.8\%). BA* achieves exact optimality on 3 of 8 maps (mean gap +11.17\%, worst +30.1\% on \texttt{small\_alcoves\_5x5}). Simplified $\varepsilon^*$ achieves exact optimality on 3 of 8 maps (mean gap +11.50\%, worst +29.4\% on \texttt{small\_utrap\_5x5}), illustrating how horizontal sweeping incurs extra transitions inside vertical U-shaped traps where C*'s local TSP and hole-closure rules stay optimal.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig7_optimality_adversarial.pdf}
+\caption{(a) Exact Held--Karp optimality ratio $L / L_{\mathrm{OPT}}$ across 8 small grids comparing BA*, C* ($r=2, 5$), and simplified $\varepsilon^*$. (b) Path-to-MST ratios across the 5 shared adversarial layouts at $r=2$, with pure RL 3{,}000-step completion summary.}
+\label{fig:opt_adv}
+\end{figure}
+
+Table~\ref{tab:adversarial_5layout} and Figure~\ref{fig:opt_adv}(b) evaluate all four planners on the 5 shared adversarial layouts. Every classical planner achieves 100\% coverage on all 5 layouts at both radii. On the branch-free inward spiral, BA*, C*, and simplified $\varepsilon^*$ all trace the exact optimal path of 198 steps (0.0\% overlap, $L/\mathrm{MST} = 1.000$). On the comb maze, all three must backtrack inside every dead-end tooth (overlap 79.6\%--83.9\%, $L/\mathrm{MST} = 1.84\text{--}1.93$). On the 1-cell corridor, simplified $\varepsilon^*$ incurs 76.5\% overlap (ratio 1.80) compared with 6.4\% for BA* and C* (ratio 1.06), because its horizontal sweep tie-break repeatedly jumps across vertical segments. On C*'s separate two-grid TSP stress test (\texttt{adv\_chokepoint\_rooms}, $|F|=532$), enabling TSP cuts overlap from 10.7\% to 4.5\% ($L/\mathrm{MST}$ from 1.13 to 1.06). Pure RL (3{,}000-step cap) completes 0/5 layouts at $r=2$ (23.26\% mean coverage) and 1/5 at $r=5$ (64.97\% mean coverage, solving the inward spiral in 198 optimal steps and reaching 96.79\% on the 1-cell corridor, yet stalling at 19.35\% on the comb maze).
+
+\subsection{Grid RL Training Behavior and Stochastic Evaluation}
+
+Figure~\ref{fig:rl_deep}(a) shows five-stage PPO curriculum learning curves for both trained checkpoints (400{,}384 steps, 391 updates, seed 0). Both runs pass Stage~0 (small open rooms, 90\% goal) early with rolling success rates above 0.84. Once Stage~1 introduces random obstacle clusters and Stages~2--4 enlarge grids up to $30 \times 40$ with a 99\% goal, rolling success drops to 0.15 ($r=2$) and 0.35 ($r=5$) at the end of Stage~1 and collapses to 0.0 thereafter. Mean episode reward continues rising (to 552.19 at $r=2$ and 568.66 at $r=5$) alongside mean final-stage episode coverage of 86.62\%--86.75\%, illustrating that dense area/TV shaping rewards partial exploration even when episodes fail to hit the 99\% termination threshold before stagnation ($\tau = 200$) or step truncation.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig8_rl_training_stochastic.pdf}
+\caption{(a) PPO curriculum training curves for $r=2$ and $r=5$ showing 7-update smoothed mean episode coverage and rolling success rate (dotted vertical lines mark $r=2$ stage boundaries). (b) Per-map 30-rollout stochastic RL coverage medians and IQRs (5{,}000-step cap) compared with deterministic $r=2$ coverage (100{,}000-step cap).}
+\label{fig:rl_deep}
+\end{figure}
+
+Figure~\ref{fig:rl_deep}(b) and Table~\ref{tab:rl_variants} compare deterministic masked-argmax evaluation against 30-rollout stochastic inference per map (750 trials per radius, 5{,}000-step cap, same frozen checkpoints). Stochastic sampling raises mean coverage from 72.59\% to 87.02\% at $r=2$ (pooled median 89.80\%, IQR 5.53 pp) and from 65.65\% to 86.73\% at $r=5$ (median 93.31\%, IQR 16.10 pp). Extreme deterministic cycling failures recover markedly: on \texttt{rand\_11} ($r=2$), deterministic argmax stalls at 1.61\% coverage while stochastic sampling achieves a median of 88.74\% (IQR 2.82 pp). This confirms that greedy cycling in covered regions, rather than lack of local sensing, is the primary failure mode of pure deterministic RL. Still, completions remain rare (0/750 at $r=2$, 2/750 at $r=5$, occurring near the 5{,}000-step cap with 88\%--89\% overlap).
+
+\subsection{Comparison with Published Reference Papers}
+
+Our results align qualitatively with the core claims of Viet et al.~\cite{viet2013bastar} (BA* completes unknown maps with moderate backtracking), Song and Gupta~\cite{song2018epsstar} (sweep-plus-escape handles dead ends deterministically), and Shen et al.~\cite{shen2026cstar} (C* reduces overlap substantially via RCGs and proactive TSP hole handling). Key gaps relative to the published papers stem from scope differences: continuous Player/Stage and physical robot experiments with inertia and sensor noise~\cite{song2018epsstar,shen2026cstar} are replaced by noiseless discrete grids; C++ runtimes are not comparable directly to Python wall-clock times; full-map Concorde TSP optima~\cite{shen2026cstar} are replaced by Held--Karp DP on $|F| \le 18$ and the $N-1$ MST bound on larger grids; and Jonnarth et al.~\cite{jonnarth2024rl} train continuous SAC agents for 8M iterations ($\approx$100--150 GPU-hours) with 0.8M parameters and $\tau=1000$, roughly $20\times$ more environment steps and $5\times$ longer stagnation patience than our 400k-step discrete PPO budget.
+
+\section{Extensions and Improvements}
+
+Two substantive extensions beyond the minimum Topic~8 baseline were implemented and evaluated:
+\begin{enumerate}
+\item Full discrete reproduction and structural audit of C*~\cite{shen2026cstar}, including proactive NN + 2-opt TSP hole closure, exact Held--Karp DP optimality benchmarking against all three classical planners, language-independent operation counters (A*/Dijkstra expansions, collision checks, and Bresenham ray checks), and an empirical Euler planarity audit. The audit directly identifies three engineering improvements for future versions: indexing RCG nodes by column $x$ to eliminate $O(|\mathcal{N}|)$ insertion scans, maintaining spatial hash buckets for changed cells during pruning, and restricting diagonal insertion to at most one diagonal per $2 \times 2$ cell block (keeping the edge nearer to an obstacle or unknown cell) to guarantee $|E| \le 3|N| - 6$ at every sensor radius.
+\item End-to-end Grid RL adaptation~\cite{jonnarth2024rl} paired with an honest, belief-only stagnation-escape hybrid (\texttt{escape\_steps=1}). Whenever the RL policy completes a step without covering a new cell while the frontier is nonempty, A* over the robot's belief graph guides one legal step toward the nearest frontier cell. As shown in Table~\ref{tab:rl_variants}, this hybrid achieves 25/25 completions at both radii, but because $k=1$ invokes A* on every non-progress step, it produces inflated routes (mean length 1{,}006.34 at $r=2$ and 904.16 at $r=5$; overlap 35.76\% and 29.08\%; $L/\mathrm{MST} = 1.677$ and $1.508$), performing worse than every standalone classical baseline. It serves strictly as a diagnostic demonstration that completeness must be supplied externally unless the learned policy masters long-horizon backtracking.
+\end{enumerate}
+
+Conceptually, our unified C* architecture also supports two extensions noted in~\cite{shen2026cstar}: energy-constrained coverage (tracking battery budget proportional to distance and triggering retreat-and-recharge when remaining energy matches the shortest A* path to a charging station, analogous to $\varepsilon^*+$~\cite{shen2020epsplus}) and multi-robot RCG coordination (partitioning the workspace across $k$ robots while preserving boundary nodes during pruning so occluded pockets remain reachable).
+
+\section{Conclusion and Limitations}
+
+Across a unified 25-map online CCPP benchmark, each paradigm occupies a distinct point on the efficiency-completeness-complexity frontier. C* is the strongest choice when path length and overlap matter most, achieving 100\% deterministic coverage, the lowest mean path length (658.74 at $r=5$), the lowest overlap (7.73\%), and the tightest exact Held--Karp gap (+3.35\% on small grids). Simplified $\varepsilon^*$ is the strongest lightweight baseline when computation speed and minimal turns are prioritized, achieving 100\% coverage with the fewest turns (168.76) and fastest planning time (0.0542~ms/step at $r=2$). BA* offers a simple, strictly complete baseline that matches C* on narrow corridors and significantly outperforms BCD-BFS in path length (39.1\% shorter) and overlap (16.40\% vs. 67.74\%), though repeated A* searches increase runtime relative to C* and simplified $\varepsilon^*$. Pure Grid RL illustrates the difficulty of learning complete, cycle-free online coverage end-to-end under a limited 400k-step PPO budget without explicit global memory or planning guarantees.
+
+Principal limitations remain across the study. First, sensing and localization are noiseless, and robot kinematics (velocity, acceleration, turning radius) are omitted. Second, wall-clock timings span three machines/sessions (Linux i5-6200U for the unified profiling pass, Windows i5-13500H for C* standalone sweeps, and Kaggle Tesla T4 for pure RL evaluation), though route metrics are verified machine-independent with zero parity error. Third, exact Held--Karp optimality is tractable only for small instances ($|F| \le 18$), leaving the $N-1$ MST bound on larger maps valid but loose. Fourth, Grid RL was trained with a single random seed per radius without component ablations (no-TV or no-frontier runs), and the two radii compare separately trained policies rather than one radius-invariant model. Fifth, crossing diagonal edges in C* violate strict RCG planarity at $r \ge 5$ on complex random maps. Sixth, no separate tuning split was held out from the 25 reporting maps for the exploratory ablation tests, so reported p-values describe performance differences on this fixed benchmark family.
+
+\begin{thebibliography}{99}
+\footnotesize
+\bibitem{galceran2013survey} E. Galceran and M. Carreras, ``A survey on coverage path planning for robotics,'' \emph{Robot. Auton. Syst.}, vol. 61, no. 12, pp. 1258--1276, 2013.
+\bibitem{viet2013bastar} H. H. Viet, V.-H. Dang, M. N. U. Laskar, and T. Chung, ``BA*: An online complete coverage algorithm for cleaning robots,'' \emph{Appl. Intell.}, vol. 39, no. 2, pp. 217--235, 2013.
+\bibitem{song2018epsstar} J. Song and S. Gupta, ``$\varepsilon^*$: An online coverage path planning algorithm,'' \emph{IEEE Trans. Robot.}, vol. 34, no. 2, pp. 526--533, Apr. 2018.
+\bibitem{shen2026cstar} Z. Shen, J. P. Wilson, and S. Gupta, ``C*: A coverage path planning algorithm for unknown environments using rapidly covering graphs,'' \emph{IEEE Trans. Robot.}, vol. 42, pp. 1233--1253, 2026.
+\bibitem{jonnarth2024rl} A. Jonnarth, J. Zhao, and M. Felsberg, ``Learning coverage paths in unknown environments with deep reinforcement learning,'' in \emph{Proc. 41st Int. Conf. Mach. Learn. (ICML)}, PMLR 235, 2024.
+\bibitem{gabriely2003competitive} Y. Gabriely and E. Rimon, ``Competitive on-line coverage of grid environments by a mobile robot,'' \emph{Comput. Geom. Theory Appl.}, vol. 24, no. 3, pp. 197--224, 2003.
+\bibitem{gabriely2001stc} Y. Gabriely and E. Rimon, ``Spanning-tree based coverage of continuous areas by a mobile robot,'' \emph{Ann. Math. Artif. Intell.}, vol. 31, no. 1/4, pp. 77--98, 2001.
+\bibitem{gonzalez2005bsa} E. Gonzalez, O. Alvarez, Y. Diaz, C. Parra, and C. Bustacara, ``BSA: A complete coverage algorithm,'' in \emph{Proc. IEEE Int. Conf. Robot. Autom. (ICRA)}, 2005, pp. 2040--2044.
+\bibitem{ferranti2007bm} E. Ferranti, N. Trigoni, and M. Levene, ``Brick\&Mortar: An on-line multi-agent exploration algorithm,'' in \emph{Proc. IEEE Int. Conf. Robot. Autom. (ICRA)}, 2007, pp. 761--767.
+\bibitem{hassan2020ppcpp} M. Hassan and D. Liu, ``PPCPP: A predator--prey-based approach to adaptive coverage path planning,'' \emph{IEEE Trans. Robot.}, vol. 36, no. 1, pp. 284--301, Feb. 2020.
+\bibitem{itai1982hamilton} A. Itai, C. H. Papadimitriou, and J. L. Szwarcfiter, ``Hamilton paths in grid graphs,'' \emph{SIAM J. Comput.}, vol. 11, no. 4, pp. 676--686, 1982.
+\bibitem{papadimitriou1987complexity} C. H. Papadimitriou and J. N. Tsitsiklis, ``The complexity of Markov decision processes,'' \emph{Math. Oper. Res.}, vol. 12, no. 3, pp. 441--450, 1987.
+\bibitem{schulman2017ppo} J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, ``Proximal policy optimization algorithms,'' arXiv:1707.06347, 2017.
+\bibitem{haarnoja2018sac} T. Haarnoja, A. Zhou, P. Abbeel, and S. Levine, ``Soft actor-critic: Off-policy maximum entropy deep reinforcement learning with a stochastic actor,'' in \emph{Proc. 35th Int. Conf. Mach. Learn. (ICML)}, PMLR 80, pp. 1861--1870, 2018.
+\bibitem{shen2020epsplus} Z. Shen, J. P. Wilson, and S. Gupta, ``$\varepsilon^*+$: An online coverage path planning algorithm for energy-constrained autonomous vehicles,'' in \emph{Proc. Glob. Oceans}, 2020, pp. 1--6.
+\bibitem{aarts2003localsearch} E. Aarts and J. K. Lenstra, \emph{Local Search in Combinatorial Optimization}. Princeton, NJ, USA: Princeton Univ. Press, 2003.
+\end{thebibliography}
+
+\appendix
+\section{Team Responsibilities, Per-Map Data, Reproducibility, and AI-Use Declaration}
+
+\subsection{Team Member Responsibilities}
+
+The team operated collaboratively without a designated team leader. Table~\ref{tab:responsibilities} records the ownership of source code, report sections, and video segments across all three members.
+
+\begin{table}[H]
+\centering
+\caption{Responsibility split across source code, report sections, and presentation video segments.}
+\label{tab:responsibilities}
+\scriptsize
+\setlength{\tabcolsep}{4.0pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.05cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{4.0cm}>{\raggedright\arraybackslash}p{2.9cm}}
+\toprule
+Member (Student ID) & Source code responsibility & Report responsibility & Video segment \\
+\midrule
+Đặng Minh Quân (2670358) & BA* and BCD-BFS implementation (\texttt{bastar.py}, \texttt{Advance\_Algorithm\_BAStar.ipynb}), MST lower bound, BA* scaling & BA* and BCD-BFS algorithm design, complexity analysis, simulation results, BA* vs. BCD-BFS comparison & Part 1: Online BA* and BCD-BFS baseline ($\approx$6m~31s) \\
+\midrule
+Đặng Kiến Tường (2670391) & C* RCG implementation (\texttt{cstar.py}, \texttt{Advance\_Algorithm\_CStar.ipynb}), unit tests, unified repository consolidation, parity checks, Held--Karp DP & C* method, RCG/Euler audit, ablations, plus final report integration, four-way comparative analysis, and unified figures/tables & Part 2: C* (RCG) and unified comparison ($\approx$6m~24s) \\
+\midrule
+Nguyễn Minh Bảo Ân (2670248) & Simplified $\varepsilon^*$ (\texttt{epsilon\_star.py}) and Grid RL (\texttt{rl\_ccpp/}, PPO training, stochastic evaluation, adversarial stress tests, escape hybrid) & Simplified $\varepsilon^*$ proof and sweep ablation, Grid RL formulation, POMDP complexity, training/stochastic evaluation, adversarial and hybrid analyses & Part 3: Simplified $\varepsilon^*$ and Grid RL ($\approx$5m~59s) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Per-Map Four-Way Benchmark Reference}
+
+Table~\ref{tab:appendix_per_map} provides the complete per-map metrics for all 25 environments across BA*, simplified $\varepsilon^*$, C* ($r=2$ and $r=5$), and deterministic pure RL.
+
+\input{table_appendix_per_map.tex}
+
+\subsection{Reproducibility and Artifact Map}
+
+The unified submission directory \texttt{Final\_Submission/} contains:
+\begin{itemize}
+\item \texttt{CO5115\_Topic8\_Final\_Report.pdf}: this compiled report.
+\item \texttt{CO5115\_Topic8\_Presentation.mp4}: merged 19-minute 1080p presentation video covering all three members with normalized audio loudness.
+\item \texttt{README.md}: step-by-step instructions to run unit tests, regenerate tables and figures, recompile the report, and rebuild the video.
+\item \texttt{code/src/ccpp/}: unified Python package (\texttt{environment.py}, \texttt{bastar.py}, \texttt{cstar.py}, \texttt{epsilon\_star.py}, \texttt{analysis.py}, and \texttt{rl\_ccpp/}).
+\item \texttt{code/notebooks/}: the four original executed notebooks.
+\item \texttt{code/data/}: canonical frozen result files (\texttt{rl\_ccpp\_artifact/} with checkpoints, logs, and CSV/JSON tables; \texttt{cstar\_results.json}; and generated \texttt{unified\_summary.json}).
+\item \texttt{code/tests/test\_all\_algorithms.py}: 17 unit tests runnable via \texttt{python -m unittest}.
+\item \texttt{code/scripts/}: reproducible scripts for unified analysis, figure generation, LaTeX table generation, and video assembly.
+\end{itemize}
+
+\subsection{AI-Use Declaration}
+
+In accordance with course guidelines (Section~5.4 of the project specification), the team declares that AI tools were used extensively throughout this project. The team established the methodology, problem formulation, task split, experimental design, and verification protocol, and reviewed all final outputs. AI assistants (Antigravity and Claude Code) were used to assist in understanding and synthesizing the reference papers, implementing helper scripts, unit tests, visualization pipelines, and video assembly scripts, and drafting and refining report prose and presentation slides from the team's own outlines and draft notes. All reported quantitative metrics originate from executing the team's Python implementations and stored experimental artifacts. Every team member has reviewed, understands, and can explain the code, proofs, complexity bounds, and experimental findings presented in their respective component of the report and video.
+
+\end{document}
